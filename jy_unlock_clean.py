@@ -23,10 +23,11 @@ from tkinter import ttk
 
 # ---------- 静态分析得到的常量（VECreator.dll） ----------
 # ExportVipRightsViewModel 虚表偏移，多版本兼容（新 -> 旧）
+#   11.9.3.14945 : 0xEB5DAB8
 #   11.8.0.14778 : 0xE8BBED0
 #   11.7.0.14652 : 0xE0A19A0
 #   11.6.0.14552 : 0xD3485C0
-VTABLE_CANDIDATES = (0xE8BBED0, 0xE0A19A0, 0xD3485C0)
+VTABLE_CANDIDATES = (0xEB5DAB8, 0xE8BBED0, 0xE0A19A0, 0xD3485C0)
 VIP_BLOCK_OFFSET = 0x18
 PROCESS_VM_WRITE = 0x0020
 PROCESS_VM_OPERATION = 0x0008
@@ -94,7 +95,12 @@ def module_base(pid, name):
     return base
 
 
-def enum_regions(h):
+MEM_PRIVATE = 0x20000
+
+
+def enum_regions(h, private_only=False):
+    """枚举可读内存区域。private_only=True 时只返回堆（MEM_PRIVATE），
+    跳过模块映像与文件映射——目标对象只可能出现在堆上。"""
     addr = 0x10000
     mbi = MBI64()
     while addr < 0x7FFFFFFF0000:
@@ -102,7 +108,8 @@ def enum_regions(h):
             break
         size = mbi.RegionSize
         if mbi.State == 0x1000 and not (mbi.Protect & 0x100) and mbi.Protect != 0x01:
-            yield mbi.BaseAddress, size
+            if not private_only or mbi.Type == MEM_PRIVATE:
+                yield mbi.BaseAddress, size
         addr = mbi.BaseAddress + size
         if size == 0:
             addr += 0x1000
@@ -131,7 +138,7 @@ def scan_instances(h, vtable_vas, limit=8, progress=None):
     if isinstance(vtable_vas, int):
         vtable_vas = (vtable_vas,)
     needles = [struct.pack("<Q", vt) for vt in vtable_vas]
-    regions_list = list(enum_regions(h))
+    regions_list = list(enum_regions(h, private_only=True))
     total = sum(s for _, s in regions_list) or 1
     done = 0
     last_pct = -1
